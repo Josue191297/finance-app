@@ -10,8 +10,15 @@ function Auth({ user }) {
   const signIn = () => {
     setError("")
     signInWithPopup(auth, provider).catch((e) => {
-      if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") {
-        setError("Could not sign in. Please try again.")
+      if (e.code === "auth/popup-closed-by-user" || e.code === "auth/cancelled-popup-request") return
+      if (e.code === "auth/unauthorized-domain") {
+        setError(
+          `${window.location.hostname} is not allowed to sign in yet. Add it in Firebase → Authentication → Settings → Authorized domains.`
+        )
+      } else if (e.code === "auth/popup-blocked") {
+        setError("The browser blocked the Google window. Allow pop-ups for this site and try again.")
+      } else {
+        setError(`Could not sign in (${e.code || e.message}). Please try again.`)
       }
     })
   }
