@@ -103,7 +103,11 @@ function CardView({ card, settings, charges, expenses, onEdit, onPay }) {
         </button>
       ) : (
         <div style={tileGrid}>
-          <Tile label="To pay (no interest)" value={both(s.statement)} hint={`Cut-off ${dayLabel(s.cutoff)}`} />
+          <Tile
+            label={s.upcoming ? "Charged so far" : "To pay (no interest)"}
+            value={both(s.statement)}
+            hint={s.upcoming ? `Next cut-off ${dayLabel(s.cutoff)}` : `Cut-off ${dayLabel(s.cutoff)}`}
+          />
           <Tile
             label="Payment due"
             value={dayLabel(s.due)}

@@ -203,13 +203,21 @@ export const cardSummary = (card, charges, expenses, settings = {}, todayStr = t
     )
 
   const balance = { CRC: total("CRC"), USD: total("USD") }
-  const cutoff = settings.cutoffDay ? lastCutoff(todayStr, Number(settings.cutoffDay)) : null
-  const due = cutoff && settings.dueDay ? nextDue(cutoff, Number(settings.dueDay)) : null
+  let cutoff = settings.cutoffDay ? lastCutoff(todayStr, Number(settings.cutoffDay)) : null
+  let due = cutoff && settings.dueDay ? nextDue(cutoff, Number(settings.dueDay)) : null
+  // Once that payment day has passed, show the cycle in progress: next cut-off and its payment day.
+  const upcoming = Boolean(due && due < todayStr)
+  if (upcoming) {
+    cutoff = nextDue(cutoff, Number(settings.cutoffDay))
+    due = nextDue(cutoff, Number(settings.dueDay))
+  }
   return {
     balance,
-    // To pay by the due date to avoid interest: everything up to the last cut-off, minus payments.
+    // To pay by the due date to avoid interest: everything up to the cut-off, minus payments
+    // (for a cut-off still to come, what has been charged so far).
     statement: cutoff ? { CRC: total("CRC", cutoff), USD: total("USD", cutoff) } : null,
     cutoff,
+    upcoming,
     due,
     daysToDue: due ? Math.round((parseLocalDate(due) - parseLocalDate(todayStr)) / 86400000) : null,
     available: settings.limit ? round2(Number(settings.limit) - balance.CRC) : null,

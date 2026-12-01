@@ -57,6 +57,18 @@ test("card balance per currency: start + charges - payments; statement stops at 
   assert.equal(s.available, 8900)
 })
 
+test("after the payment day passes, the card moves to the next cut-off and payment day", () => {
+  const s = cardSummary("7083", [], [], { cutoffDay: 3, dueDay: 21 }, "2026-11-30")
+  assert.equal(s.cutoff, "2026-12-03")
+  assert.equal(s.due, "2026-12-21")
+  assert.equal(s.daysToDue, 21)
+  assert.equal(s.upcoming, true)
+  // On the payment day itself it still shows that payment.
+  const onDay = cardSummary("7083", [], [], { cutoffDay: 3, dueDay: 21 }, "2026-11-21")
+  assert.equal(onDay.due, "2026-11-21")
+  assert.equal(onDay.upcoming, false)
+})
+
 test("dayLabel names today and yesterday, including across a month boundary", () => {
   const now = new Date(2026, 10, 1, 9, 0) // Nov 1
   assert.equal(dayLabel("2026-11-01", now), "Today")
