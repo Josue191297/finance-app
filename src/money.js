@@ -125,3 +125,93 @@ export const sumByType = (expenses, type) =>
   expenses
     .filter((expense) => expense.type === type)
     .reduce((sum, expense) => sum + expenseTotal(expense), 0)
+
+/* ---------- CREDIT CARDS ---------- */
+
+// Expenses in this category are card payments. Charges already count as spending, so the
+// payments are left out of "spending by category" (they still count in totals and balance).
+export const CARD_PAYMENT_CATEGORY = "Tarjeta de crédito"
+
+export const formatCurrency = (value, currency) =>
+  currency === "USD"
+    ? `${Number(value) < 0 ? "-" : ""}$${Math.abs(Number(value || 0)).toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`
+    : formatMoney(value)
+
+// What "spending by category" adds up: expenses without card payments, plus colones card charges.
+// shortcut: USD charges are left out (no exchange rate); add a rate if USD spending matters.
+export const spendingWithCardCharges = (expenses, charges) => [
+  ...expenses
+    .filter((e) => e.type === "expense")
+    .map((e) =>
+      isDetailed(e)
+        ? { ...e, items: e.items.filter((item) => item.category !== CARD_PAYMENT_CATEGORY) }
+        : e.category === CARD_PAYMENT_CATEGORY ? null : e
+    )
+    .filter(Boolean),
+  ...charges
+    .filter((c) => c.currency === "CRC")
+    .map((c) => ({
+      id: `card-${c.id}`,
+      type: "expense",
+      name: c.name,
+      date: c.date,
+      category: c.category || null,
+      amount: c.amount,
+    })),
+]
+
+const dayInMonth = (year, month, day) =>
+  toDateInput(new Date(year, month, Math.min(day, new Date(year, month + 1, 0).getDate())))
+
+// Most recent cut-off on or before today ("cut-off day 25" -> the last 25th; capped at month end).
+export const lastCutoff = (todayStr, day) => {
+  const t = parseLocalDate(todayStr)
+  const thisMonth = dayInMonth(t.getFullYear(), t.getMonth(), day)
+  return thisMonth <= todayStr ? thisMonth : dayInMonth(t.getFullYear(), t.getMonth() - 1, day)
+}
+
+// First due day after the cut-off.
+export const nextDue = (cutoffStr, day) => {
+  const c = parseLocalDate(cutoffStr)
+  const sameMonth = dayInMonth(c.getFullYear(), c.getMonth(), day)
+  return sameMonth > cutoffStr ? sameMonth : dayInMonth(c.getFullYear(), c.getMonth() + 1, day)
+}
+
+const round2 = (n) => Math.round(n * 100) / 100
+
+// Card state from its settings, charges and payment expenses (expense.cardPayment = { card, currency, amount }).
+export const cardSummary = (card, charges, expenses, settings = {}, todayStr = today()) => {
+  const mine = charges.filter((c) => c.card === card)
+  const payments = expenses
+    .filter((e) => e.cardPayment?.card === card)
+    .map((e) => ({
+      date: e.date,
+      currency: e.cardPayment.currency,
+      // A colones payment edited later in the transaction form keeps its new amount.
+      amount: e.cardPayment.currency === "CRC" ? expenseTotal(e) : Number(e.cardPayment.amount || 0),
+    }))
+  const total = (currency, until) =>
+    round2(
+      Number(settings[`start${currency}`] || 0) +
+        mine
+          .filter((c) => c.currency === currency && (!until || c.date <= until))
+          .reduce((s, c) => s + Number(c.amount), 0) -
+        payments.filter((p) => p.currency === currency).reduce((s, p) => s + p.amount, 0)
+    )
+
+  const balance = { CRC: total("CRC"), USD: total("USD") }
+  const cutoff = settings.cutoffDay ? lastCutoff(todayStr, Number(settings.cutoffDay)) : null
+  const due = cutoff && settings.dueDay ? nextDue(cutoff, Number(settings.dueDay)) : null
+  return {
+    balance,
+    // To pay by the due date to avoid interest: everything up to the last cut-off, minus payments.
+    statement: cutoff ? { CRC: total("CRC", cutoff), USD: total("USD", cutoff) } : null,
+    cutoff,
+    due,
+    daysToDue: due ? Math.round((parseLocalDate(due) - parseLocalDate(todayStr)) / 86400000) : null,
+    available: settings.limit ? round2(Number(settings.limit) - balance.CRC) : null,
+  }
+}

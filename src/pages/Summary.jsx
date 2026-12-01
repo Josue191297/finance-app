@@ -12,6 +12,7 @@ import {
   amountInCategory,
   totalsByCategory,
   sumByType,
+  spendingWithCardCharges,
   formatMoney,
 } from "../money";
 
@@ -44,7 +45,7 @@ const formatRange = (startStr, endStr) => {
   return `${start.toLocaleDateString("en-US", long)} – ${end.toLocaleDateString("en-US", long)}`;
 };
 
-function Summary({ expenses }) {
+function Summary({ expenses, cardCharges = [] }) {
   const [initialStart, initialEnd] = months(new Date(), 0, 0);
 
   const [startDate, setStartDate] = useState(toDateInput(initialStart));
@@ -61,16 +62,19 @@ function Summary({ expenses }) {
 
   /* ---------- FILTER ---------- */
 
-  const filtered = useMemo(() => {
+  const [filtered, spending] = useMemo(() => {
     const start = parseLocalDate(startDate);
     const end = parseLocalDate(endDate);
-    if (!start || !end) return [];
+    if (!start || !end) return [[], []];
 
-    return expenses.filter((item) => {
+    const inPeriod = (item) => {
       const itemDate = parseLocalDate(item.date);
       return itemDate && itemDate >= start && itemDate <= end;
-    });
-  }, [expenses, startDate, endDate]);
+    };
+    const periodExpenses = expenses.filter(inPeriod);
+    // Option A: card charges count by category; card payments only count in the totals.
+    return [periodExpenses, spendingWithCardCharges(periodExpenses, cardCharges.filter(inPeriod))];
+  }, [expenses, cardCharges, startDate, endDate]);
 
   /* ---------- TOTALS ---------- */
 
@@ -81,24 +85,26 @@ function Summary({ expenses }) {
 
   const categoryRows = useMemo(
     () =>
-      totalsByCategory(filtered)
+      totalsByCategory(spending)
+        .filter((cat) => cat.value > 0)
         .map((cat) => ({
           ...cat,
-          count: filtered.filter((e) => amountInCategory(e, cat.name) > 0).length,
+          count: spending.filter((e) => amountInCategory(e, cat.name) > 0).length,
         }))
         .sort((a, b) => b.value - a.value),
-    [filtered]
+    [spending]
   );
   const largestCategory = categoryRows[0]?.value || 0;
+  const spendingTotal = categoryRows.reduce((sum, cat) => sum + cat.value, 0);
 
   const categoryExpenses = useMemo(() => {
     if (!selectedCategory) return [];
 
-    return filtered
+    return spending
       .map((i) => ({ ...i, categoryAmount: amountInCategory(i, selectedCategory) }))
       .filter((i) => i.categoryAmount > 0)
       .sort((a, b) => parseLocalDate(b.date) - parseLocalDate(a.date));
-  }, [filtered, selectedCategory]);
+  }, [spending, selectedCategory]);
 
   const selectedTotal = categoryExpenses.reduce((sum, e) => sum + e.categoryAmount, 0);
 
@@ -232,14 +238,16 @@ function Summary({ expenses }) {
             <div style={sectionHeader}>
               <h3 style={sectionTitle}>Spending by category</h3>
             </div>
-            <p style={sectionHint}>Tap a category to see its transactions.</p>
+            <p style={sectionHint}>
+              Includes credit card charges in colones; card payments are left out so nothing counts twice. Tap a category to see its transactions.
+            </p>
 
             {categoryRows.length === 0 ? (
               <p style={emptyText}>No expenses in this period.</p>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {categoryRows.map((cat) => {
-                  const share = totalExpense > 0 ? (cat.value / totalExpense) * 100 : 0;
+                  const share = spendingTotal > 0 ? (cat.value / spendingTotal) * 100 : 0;
                   const detail = `${formatMoney(cat.value)} · ${share.toFixed(0)}% of spending · ${cat.count} transaction${cat.count === 1 ? "" : "s"}`;
 
                   return (

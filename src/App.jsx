@@ -8,6 +8,7 @@ import {
   FiDollarSign,
   FiCalendar,
   FiTarget,
+  FiCreditCard,
 
 } from "react-icons/fi"
 
@@ -21,6 +22,7 @@ import FutureExpenseForm from "./pages/FutureExpenseForm"
 import FutureExpenses from "./pages/FutureExpenses"
 import History from "./pages/History"
 import SavingsGoals from "./pages/SavingGoals"
+import Cards from "./pages/Cards"
 
 
 import SyncIndicator from "./components/SyncIndicator"
@@ -66,6 +68,7 @@ function App() {
 
   const [expenses, setExpenses] = useState([])
   const [categories, setCategories] = useState([])
+  const [cardCharges, setCardCharges] = useState([])
   const [fabOpen, setFabOpen] = useState(false)
   const [showExpenseModal, setShowExpenseModal] = useState(false)
   const [showFutureExpenseModal, setShowFutureExpenseModal] = useState(false)
@@ -97,9 +100,17 @@ function App() {
       }
     )
 
+    const unsubCardCharges = onSnapshot(
+      collection(db, "households", householdId, "cardCharges"),
+      snapshot => {
+        setCardCharges(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })))
+      }
+    )
+
     return () => {
       unsubExpenses()
       unsubCategories()
+      unsubCardCharges()
     }
   }, [allowed])
 
@@ -128,12 +139,17 @@ function App() {
 
         <Route
           path="/summary"
-          element={<Summary expenses={expenses} categories={categories} />}
+          element={<Summary expenses={expenses} categories={categories} cardCharges={cardCharges} />}
         />
 
         <Route 
           path="/history"
           element={<History expenses={expenses} />}
+        />
+
+        <Route
+          path="/cards"
+          element={<Cards cardCharges={cardCharges} expenses={expenses} />}
         />
 
         <Route
@@ -247,6 +263,7 @@ function App() {
         <NavItem to="/" icon={<FiHome />} label="Home" />
         <NavItem to="/summary" icon={<FiBarChart2 />} label="Summary" />
         <NavItem to="/future" icon={<FiCalendar />} label="Upcoming" />
+        <NavItem to="/cards" icon={<FiCreditCard />} label="Cards" />
         <NavItem to="/goals" icon={<FiTarget />} label="Goals" />
         <NavItem to="/settings" icon={<FiSettings />} label="Settings" />
       </nav>
