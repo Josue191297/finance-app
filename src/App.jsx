@@ -149,7 +149,7 @@ function App() {
 
         <Route
           path="/cards"
-          element={<Cards cardCharges={cardCharges} expenses={expenses} />}
+          element={<Cards cardCharges={cardCharges} expenses={expenses} categories={categories} />}
         />
 
         <Route

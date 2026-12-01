@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react"
 import { FiCreditCard, FiEdit2 } from "react-icons/fi"
-import { addDoc, collection, doc, onSnapshot, setDoc } from "firebase/firestore"
+import { addDoc, collection, deleteDoc, doc, onSnapshot, setDoc, updateDoc } from "firebase/firestore"
 import { db, saveInBackground } from "../firebase"
 import { householdId } from "../household"
 import SlideModal from "../components/SlideModal"
+import ConfirmModal from "../components/ConfirmModal"
 import { CARD_PAYMENT_CATEGORY, cardSummary, dayLabel, formatCurrency, formatMoney, today } from "../money"
 
 // Per-card settings, keyed by the card's last 4 digits: { "7083": { name, limit, cutoffDay, dueDay, startCRC, startUSD } }.
 const settingsRef = doc(db, "households", householdId, "settings", "cards")
 
-export default function Cards({ cardCharges = [], expenses = [] }) {
+export default function Cards({ cardCharges = [], expenses = [], categories = [] }) {
   const [settings, setSettings] = useState({})
   const [editing, setEditing] = useState(null)
   const [paying, setPaying] = useState(null)
+  const [editingCharge, setEditingCharge] = useState(null)
 
   useEffect(() => onSnapshot(settingsRef, (snapshot) => setSettings(snapshot.data() || {})), [])
 
@@ -45,8 +47,15 @@ export default function Cards({ cardCharges = [], expenses = [] }) {
           expenses={expenses}
           onEdit={() => setEditing(card)}
           onPay={() => setPaying(card)}
+          onChargeClick={setEditingCharge}
         />
       ))}
+
+      {editingCharge && (
+        <SlideModal onClose={() => setEditingCharge(null)}>
+          <ChargeForm charge={editingCharge} categories={categories} onClose={() => setEditingCharge(null)} />
+        </SlideModal>
+      )}
 
       {editing && (
         <SlideModal onClose={() => setEditing(null)}>
@@ -65,7 +74,7 @@ export default function Cards({ cardCharges = [], expenses = [] }) {
 
 const cardName = (card, settings) => settings?.name || `Card •• ${card}`
 
-function CardView({ card, settings, charges, expenses, onEdit, onPay }) {
+function CardView({ card, settings, charges, expenses, onEdit, onPay, onChargeClick }) {
   const s = cardSummary(card, charges, expenses, settings)
   const both = (pair) =>
     [pair.CRC !== 0 || pair.USD === 0 ? formatCurrency(pair.CRC, "CRC") : null, pair.USD !== 0 ? formatCurrency(pair.USD, "USD") : null]
@@ -73,7 +82,7 @@ function CardView({ card, settings, charges, expenses, onEdit, onPay }) {
       .join(" + ")
 
   const activity = [
-    ...charges.map((c) => ({ id: c.id, date: c.date, name: c.name, meta: c.category || "No category", amount: c.amount, currency: c.currency })),
+    ...charges.map((c) => ({ id: c.id, date: c.date, name: c.name, meta: c.category || "No category", amount: c.amount, currency: c.currency, charge: c })),
     ...expenses
       .filter((e) => e.cardPayment?.card === card)
       .map((e) => ({ id: e.id, date: e.date, name: e.name, meta: "Payment", amount: -e.cardPayment.amount, currency: e.cardPayment.currency })),
@@ -125,19 +134,30 @@ function CardView({ card, settings, charges, expenses, onEdit, onPay }) {
       {activity.length === 0 ? (
         <p style={emptyText}>No charges yet.</p>
       ) : (
-        activity.map((row) => (
-          <div key={row.id} style={listRow}>
-            <div style={{ minWidth: 0 }}>
-              <div style={listName}>{row.name}</div>
-              <div style={listMeta}>
-                {dayLabel(row.date)} · {row.meta}
+        activity.map((row) => {
+          const content = (
+            <>
+              <div style={{ minWidth: 0 }}>
+                <div style={listName}>{row.name}</div>
+                <div style={listMeta}>
+                  {dayLabel(row.date)} · {row.meta}
+                </div>
               </div>
-            </div>
-            <strong style={{ whiteSpace: "nowrap", color: row.amount < 0 ? "var(--income)" : "var(--text)" }}>
-              {formatCurrency(row.amount, row.currency)}
-            </strong>
-          </div>
-        ))
+              <strong style={{ whiteSpace: "nowrap", color: row.amount < 0 ? "var(--income)" : "var(--text)" }}>
+                {formatCurrency(row.amount, row.currency)}
+              </strong>
+            </>
+          )
+          // Charges open the editor (category / delete); payments are edited in History like any expense.
+          return row.charge ? (
+            <button key={row.id} onClick={() => onChargeClick(row.charge)} style={{ ...listRow, ...rowButton }}
+              aria-label={`Edit charge ${row.name}`}>
+              {content}
+            </button>
+          ) : (
+            <div key={row.id} style={listRow}>{content}</div>
+          )
+        })
       )}
     </section>
   )
@@ -234,6 +254,58 @@ function CardSettingsForm({ card, settings, onClose }) {
   )
 }
 
+function ChargeForm({ charge, categories, onClose }) {
+  const [category, setCategory] = useState(charge.category || "")
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const ref = doc(db, "households", householdId, "cardCharges", charge.id)
+  const options = categories.filter((c) => (c.type || "expense") === "expense" && c.name !== CARD_PAYMENT_CATEGORY)
+
+  const save = (e) => {
+    e.preventDefault()
+    saveInBackground(updateDoc(ref, { category }), "charge category")
+    onClose()
+  }
+
+  return (
+    <form onSubmit={save} style={formStyle} noValidate>
+      <h2 style={{ margin: 0 }}>{charge.name}</h2>
+      <p style={formHint}>
+        {dayLabel(charge.date)} · {formatCurrency(charge.amount, charge.currency)}
+        {charge.bankDescriptor ? ` · ${charge.bankDescriptor}` : ""}
+      </p>
+      <label style={fieldLabel}>
+        Category
+        <select value={category} onChange={(e) => setCategory(e.target.value)}>
+          <option value="">No category</option>
+          {/* Keeps the current category visible even if it is not offered any more. */}
+          {category && !options.some((c) => c.name === category) && <option value={category}>{category}</option>}
+          {options.map((c) => (
+            <option key={c.id} value={c.name}>{c.name}</option>
+          ))}
+        </select>
+      </label>
+      <p style={formHint}>"{CARD_PAYMENT_CATEGORY}" is only for payments, so it is not offered here.</p>
+      <div style={formButtons}>
+        <button type="button" onClick={() => setConfirmDelete(true)} style={{ ...secondaryButton, color: "var(--expense)" }}>
+          Delete charge
+        </button>
+        <button type="submit" style={payButton}>Save</button>
+      </div>
+      {confirmDelete && (
+        <ConfirmModal
+          title="Delete this charge?"
+          message={`${charge.name} (${formatCurrency(charge.amount, charge.currency)}) will be removed from the card.`}
+          onConfirm={() => {
+            saveInBackground(deleteDoc(ref), "charge delete")
+            onClose()
+          }}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
+    </form>
+  )
+}
+
 // A card payment is an expense in CARD_PAYMENT_CATEGORY (colones leaving your account) that also
 // lowers the card's balance in the currency it paid.
 function PayForm({ card, name, onClose }) {
@@ -325,6 +397,7 @@ const setupButton = { textAlign: "left", padding: 12, borderRadius: 12, border: 
 const payButton = { padding: "12px 16px", borderRadius: 12, border: "none", background: "var(--primary)", color: "white", fontWeight: 600, fontSize: 15, cursor: "pointer" }
 const secondaryButton = { padding: "12px 16px", borderRadius: 12, border: "1px solid var(--border)", background: "transparent", color: "var(--text)", fontSize: 15, cursor: "pointer" }
 const sectionTitle = { margin: "8px 0 0", fontSize: 16 }
+const rowButton = { width: "100%", background: "none", border: "none", borderBottom: "1px solid var(--border)", borderRadius: 0, color: "inherit", textAlign: "left", font: "inherit", cursor: "pointer" }
 const listRow = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "10px 0", borderBottom: "1px solid var(--border)" }
 const listName = { fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }
 const listMeta = { fontSize: 13, color: "var(--text-secondary)" }
