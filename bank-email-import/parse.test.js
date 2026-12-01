@@ -7,7 +7,7 @@ import vm from "node:vm"
 const sandbox = {}
 vm.runInNewContext(
   readFileSync(new URL("./Code.js", import.meta.url), "utf8") +
-    "\nthis.parseBankEmail = parseBankEmail; this.cleanMerchant = cleanMerchant; this.toFields = toFields;",
+    "\nthis.parseBankEmail = parseBankEmail; this.cleanMerchant = cleanMerchant; this.toFields = toFields; this.isCreditCharge = isCreditCharge;",
   sandbox
 )
 
@@ -29,7 +29,20 @@ test("parses a BAC purchase email", () => {
     currency: "CRC",
     amount: 4400,
     kind: "COMPRA",
+    card: null,
   })
+})
+
+test("reads the card's last 4 digits whatever the brand label", () => {
+  const visa = email("CRC 142,980.00").replace("MASTER:\t****************", "VISA:\t************7083")
+  assert.equal(sandbox.parseBankEmail(visa).card, "7083")
+  assert.equal(sandbox.parseBankEmail(visa.replace(/:\t/g, ":\n")).card, "7083")
+})
+
+test("only purchases on cards outside the debit list are credit charges", () => {
+  assert.equal(sandbox.isCreditCharge({ card: "7083" }, ["1234"]), true)
+  assert.equal(sandbox.isCreditCharge({ card: "1234" }, ["5678", "1234"]), false)
+  assert.equal(sandbox.isCreditCharge({ card: null }, ["1234"]), false)
 })
 
 test("parses USD amounts and labels on separate lines", () => {

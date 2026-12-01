@@ -1,5 +1,6 @@
 import { useState } from "react";
 import CategoriesManager from "../components/CategoriesManager";
+import DebitCardsManager from "../components/DebitCardsManager";
 import { signOut } from "firebase/auth";
 import { auth } from "../firebase";
 import { useNavigate } from "react-router-dom";
@@ -31,6 +32,13 @@ export default function Settings({ categories, expenses, theme, setTheme }) {
             style={cardButton}
           >
             Manage Categories
+          </button>
+
+          <button
+            onClick={() => setActiveSection("bank")}
+            style={cardButton}
+          >
+            Bank import
           </button>
 
           <button
@@ -71,6 +79,20 @@ export default function Settings({ categories, expenses, theme, setTheme }) {
             categories={categories}
             expenses={expenses}
           />
+        </>
+      )}
+
+      {/* BANK IMPORT SECTION */}
+      {activeSection === "bank" && (
+        <>
+          <button
+            onClick={() => setActiveSection(null)}
+            style={backButton}
+          >
+            ← Back
+          </button>
+
+          <DebitCardsManager />
         </>
       )}
 

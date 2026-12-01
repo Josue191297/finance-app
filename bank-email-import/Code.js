@@ -2,6 +2,8 @@
 // Setup: run setup() once from the Apps Script editor. It asks for permission and then
 // checks Gmail every 5 minutes. Only emails received after setup() are imported, so
 // purchases you already entered by hand are not duplicated.
+// Purchases on a debit card listed in the app (Settings -> Bank import) become expenses;
+// purchases on any other card become credit card charges (cardCharges), not expenses.
 
 const SENDER = "NotificacionBAC@baccredomatic.cr"
 const PROJECT_ID = "finance-app-5f72d"
@@ -52,7 +54,14 @@ function parseBankEmail(text) {
     currency: amount[1].toUpperCase(),
     amount: Number(amount[2].replace(/,/g, "")),
     kind: (kind || "").toUpperCase(),
+    // "VISA: ************7083" -> "7083". The label is the card brand, so match the mask instead.
+    card: (text.match(/\*{4,}\s*(\d{4})\b/) || [])[1] || null,
   }
+}
+
+// Emails that hide the card number stay expenses, so nothing disappears into a card silently.
+function isCreditCharge(parsed, debitCards) {
+  return Boolean(parsed.card) && debitCards.indexOf(parsed.card) === -1
 }
 
 /* ---------- FIRESTORE REST ---------- */
@@ -94,12 +103,25 @@ function firestore(method, path, body) {
   return { code: response.getResponseCode(), json: JSON.parse(text || "null") }
 }
 
-// Category from the most recent earlier transaction at the same store, or "".
+// Debit card last-4 digits saved in the app under Settings -> Bank import.
+function loadDebitCards() {
+  const result = firestore("get", "/settings/bankImport")
+  if (result.code !== 200 && result.code !== 404) {
+    throw new Error(`Firestore ${result.code}: ${JSON.stringify(result.json)}`)
+  }
+  const fields = result.code === 200 && result.json.fields
+  const values = (fields && fields.debitCards && fields.debitCards.arrayValue.values) || []
+  // Without the list every debit purchase would be filed as a credit card charge.
+  if (values.length === 0) throw new Error("Add your debit card's last 4 digits in the app: Settings -> Bank import.")
+  return values.map((v) => v.stringValue)
+}
+
+// Category from the most recent earlier expense or card charge at the same store, or "".
 function findCategory(parsed) {
-  const query = (fieldPath, value) => {
+  const query = (fieldPath, value, collectionId) => {
     const result = firestore("post", ":runQuery", {
       structuredQuery: {
-        from: [{ collectionId: "expenses" }],
+        from: [{ collectionId }],
         where: { fieldFilter: { field: { fieldPath }, op: "EQUAL", value: { stringValue: value } } },
       },
     })
@@ -108,8 +130,8 @@ function findCategory(parsed) {
     return result.json || []
   }
 
-  const docs = query("merchantKey", parsed.merchantKey)
-    .concat(query("name", parsed.name))
+  const docs = ["expenses", "cardCharges"]
+    .reduce((all, c) => all.concat(query("merchantKey", parsed.merchantKey, c), query("name", parsed.name, c)), [])
     .map((row) => row.document && row.document.fields)
     .filter(Boolean)
     .map((f) => ({
@@ -152,8 +174,33 @@ function saveExpense(messageId, parsed) {
     createdAt: Date.now(),
   }
 
-  // documentId = Gmail message id: a second import of the same email gets 409 and changes nothing.
-  const result = firestore("post", `/expenses?documentId=bank-${messageId}`, { fields: toFields(expense) })
+  createDoc("expenses", messageId, expense)
+}
+
+// Charges keep the card's own currency; only the payment of the card is an expense.
+function saveCardCharge(messageId, parsed) {
+  createDoc("cardCharges", messageId, {
+    card: parsed.card,
+    name: parsed.name,
+    date: parsed.date,
+    currency: parsed.currency,
+    amount: parsed.amount,
+    category: findCategory(parsed),
+    merchantKey: parsed.merchantKey,
+    bankDescriptor: parsed.bankDescriptor,
+    source: "bank-email",
+    createdAt: Date.now(),
+  })
+}
+
+function savePurchase(messageId, parsed, debitCards) {
+  if (isCreditCharge(parsed, debitCards)) saveCardCharge(messageId, parsed)
+  else saveExpense(messageId, parsed)
+}
+
+// documentId = Gmail message id: a second import of the same email gets 409 and changes nothing.
+function createDoc(collection, messageId, data) {
+  const result = firestore("post", `/${collection}?documentId=bank-${messageId}`, { fields: toFields(data) })
   if (result.code !== 200 && result.code !== 409) {
     throw new Error(`Firestore ${result.code}: ${JSON.stringify(result.json)}`)
   }
@@ -166,6 +213,7 @@ function importBankEmails() {
   const since = Number(props.getProperty("since"))
   if (!since) throw new Error("Run setup() first.")
 
+  const debitCards = loadDebitCards()
   // Message ids already handled; keeps the last 300 so the list stays small.
   const seen = JSON.parse(props.getProperty("seen") || "[]")
 
@@ -182,7 +230,7 @@ function importBankEmails() {
         // Flag it in Gmail so nothing is lost silently.
         thread.addLabel(GmailApp.getUserLabelByName(FAILED_LABEL) || GmailApp.createLabel(FAILED_LABEL))
       } else if (parsed.kind === "" || parsed.kind === "COMPRA") {
-        saveExpense(id, parsed)
+        savePurchase(id, parsed, debitCards)
       }
       seen.push(id)
     })
@@ -200,14 +248,14 @@ function testReadLatestEmails() {
   )
 }
 
-// Imports the most recent BAC email as a real "To review" transaction so you can see it in the app.
+// Imports the most recent BAC email as a real expense (debit card) or card charge (credit card).
 // Delete it in the app afterwards; the 5-minute import skips it because it is older than setup().
 function testImportLatestEmail() {
   const message = latestBankMessages(1)[0]
   if (!message) throw new Error("No BAC emails found in Gmail.")
   const parsed = parseBankEmail(message.getPlainBody())
   if (!parsed) throw new Error(`Could not read this email:\n${message.getPlainBody().slice(0, 1000)}`)
-  saveExpense(message.getId(), parsed)
+  savePurchase(message.getId(), parsed, loadDebitCards())
   Logger.log(`Imported: ${JSON.stringify(parsed)}`)
 }
 
